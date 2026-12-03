@@ -257,22 +257,67 @@ def _strip_fence(candidate):
     return candidate
 
 
-def _loads_loose(text):
-    """응답 텍스트에서 JSON을 최대한 찾아낸다(코드펜스, 앞뒤 설명문, [ {..} ]로 감싼 경우 대응)."""
+def _unwrap(parsed):
+    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+        return parsed[0]
+    return parsed
+
+
+def _json_error_hint(text):
+    """JSON으로 못 읽을 때, 어디서 깨졌는지(줄·칸과 그 주변 글자)를 알려줘서 원인 파악을 돕는다."""
+    text = (text or "")
+    a = text.find("{")
+    if a == -1:
+        return "응답에 '{'가 없습니다(JSON이 아닌 설명문만 온 것으로 보임)."
+    try:
+        json.loads(text[a:text.rfind("}") + 1] if text.rfind("}") > a else text[a:], strict=False)
+        return ""
+    except json.JSONDecodeError as e:
+        s = max(0, e.pos - 60)
+        return f"JSON 오류 위치: {e.msg} (글자 {e.pos}번째 부근) …{text[a:][s:e.pos + 60]}…"
+    except Exception:
+        return ""
+
+
+def _loads_loose(text, repair=True):
+    """응답 텍스트에서 JSON을 최대한 찾아낸다.
+    코드펜스, 앞뒤 설명문, [ {..} ]로 감싼 경우는 물론, 문자열 안의 줄바꿈·끝에 남은 쉼표·
+    따옴표 누락 같은 사소한 문법 오류도 고쳐서 읽는다(Gemini가 가끔 이런 JSON을 낸다)."""
     text = (text or "").strip()
     candidates = [text, _strip_fence(text)]
     for open_ch, close_ch in (("{", "}"), ("[", "]")):
         a, b = text.find(open_ch), text.rfind(close_ch)
         if a != -1 and b > a:
             candidates.append(text[a:b + 1])
+        if a != -1:
+            candidates.append(text[a:])  # 끝이 잘렸을 때를 위해(복구 단계에서만 쓰임)
+
+    # 1) 그대로, 2) 문자열 안 줄바꿈 허용 + 끝 쉼표 제거
     for c in candidates:
-        try:
-            parsed = json.loads(c)
-        except (json.JSONDecodeError, TypeError):
+        for fix in (False, True):
+            s = re.sub(r",\s*([}\]])", r"\1", c) if fix else c
+            try:
+                return _unwrap(json.loads(s, strict=False))
+            except (json.JSONDecodeError, TypeError):
+                continue
+
+    # 3) 라이브러리로 복구(이스케이프 안 된 따옴표, 닫히지 않은 괄호 등)
+    if not repair:
+        return None
+    try:
+        from json_repair import loads as _repair_loads
+    except ImportError:
+        return None
+    for c in candidates:
+        if "{" not in c and "[" not in c:
             continue
-        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
-            parsed = parsed[0]
-        return parsed
+        try:
+            repaired = _repair_loads(c)
+        except Exception:
+            continue
+        repaired = _unwrap(repaired)
+        if isinstance(repaired, dict) and repaired:
+            return repaired
     return None
 
 
@@ -377,7 +422,7 @@ def _generate_with_gemini(system_prompt, image_blocks=None, dry_run=False, enabl
     resp = call([user_content], enable_web_search)
     text = text_of(resp)
 
-    if "MAX_TOKENS" in finish_reason(resp) and not _loads_loose(text):
+    if "MAX_TOKENS" in finish_reason(resp) and not _loads_loose(text, repair=False):
         raise RuntimeError(
             f"Gemini 응답이 출력 한도({GEMINI_MAX_OUTPUT_TOKENS} 토큰)에서 잘려 JSON이 완성되지 못했습니다 — "
             "상품 정보가 매우 많은 경우로 보입니다. generator.py의 GEMINI_MAX_OUTPUT_TOKENS를 늘리거나 "
@@ -416,6 +461,7 @@ def _generate_with_gemini(system_prompt, image_blocks=None, dry_run=False, enabl
     raise RuntimeError(
         "Gemini 응답에서 JSON을 찾지 못했습니다(JSON만 출력하라는 재요청도 실패).\n"
         f"종료 사유: {finish_reason(retry_resp) or finish_reason(resp) or '알 수 없음'}\n"
+        f"{_json_error_hint(retry_text or text)}\n"
         f"응답 원문 일부: ...{(retry_text or text)[:500]}..."
     )
 
