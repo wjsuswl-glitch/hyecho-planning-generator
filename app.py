@@ -80,7 +80,7 @@ def build_docx_embedded_image_blocks(docx_files):
             blocks.extend(encode_image_blocks(io.BytesIO(img["blob"])))
     return blocks, total
 
-st.set_page_config(page_title="혜초 기획안 자동생성", page_icon="🧳", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="혜초 기획안 자동생성", page_icon="🧳", layout="wide", initial_sidebar_state="collapsed")
 
 with open(TEMPLATE_MAP_PATH, encoding="utf-8") as f:
     # NFC로 정규화 — template_map.json이 macOS 등에서 자모 분리형(NFD)으로 저장돼
@@ -90,7 +90,10 @@ with open(TEMPLATE_MAP_PATH, encoding="utf-8") as f:
     # 모든 곳(build_system_prompt, writer_style in (...) 비교 등)이 안전해진다.
     available_styles = [unicodedata.normalize("NFC", k) for k in json.load(f).keys()]
 
-mode = st.sidebar.radio(
+# 왼쪽 메뉴: 진짜 사이드바(브라우저 맨 왼쪽 끝에 붙음) 대신, 내용 바로 옆(화면 가운데 쪽)에
+# 고정되는 컨테이너를 쓴다. 위치는 아래 CSS(.st-key-navbar)가 잡는다.
+_nav = st.container(key="navbar")
+mode = _nav.radio(
     "작업 모드",
     ["신규 상품소개 제작", "모바일 최적화 기획안"],
     key="mode",
@@ -128,7 +131,7 @@ def _next_button(cur):
         st.button(f"다음 단계 → {_TITLE[nxt]}", key=f"next_{cur}", on_click=_goto, args=(nxt,), type="primary")
 
 
-with st.sidebar:
+with _nav:
     st.markdown("##### 단계")
     _n_src = len(_ss.get("src_files_mobile" if is_mobile else "src_files_pc") or [])
     for _k, _label in _STEPS:
@@ -144,18 +147,31 @@ st.markdown(
     "<style>"
     + "".join(f".st-key-step_{k}{{display:none !important;}}" for k in _step_keys if k != _ss.step)
     + """
-    [data-testid="stMainBlockContainer"] { max-width: 980px; margin-left: 0; margin-right: auto;
-        padding-left: 2.6rem; padding-right: 2.6rem; }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button { justify-content: flex-start; text-align: left;
-        border: 0; box-shadow: none; padding: .8rem 1rem; border-radius: 14px; font-weight: 700; background: transparent; }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button p { font-size: 1.18rem; }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button span[data-testid="stIconMaterial"] { font-size: 1.5rem; }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="secondary"]:hover { background: rgba(35,79,181,.09); }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"] {
+    section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
+    [data-testid="collapsedControl"] { display: none !important; }
+    /* 메뉴 + 내용을 하나의 1180px 묶음으로 보고 화면 가운데에 놓는다 */
+    .st-key-navbar { position: fixed; top: 7.2rem; width: 220px; z-index: 50;
+        left: max(1.2rem, calc((100vw - 1180px) / 2)); }
+    [data-testid="stMain"] { align-items: flex-start !important; }
+    [data-testid="stMainBlockContainer"] { max-width: 930px; box-sizing: border-box;
+        width: min(930px, calc(100vw - max(1.2rem, (100vw - 1180px) / 2) - 250px - 1.2rem)) !important;
+        margin-left: calc(max(1.2rem, (100vw - 1180px) / 2) + 250px); margin-right: 0;
+        padding-left: 1.2rem; padding-right: 1.2rem; }
+    @media (max-width: 960px) {
+        .st-key-navbar { position: static; width: auto; }
+        [data-testid="stMainBlockContainer"] { margin-left: 0; margin-right: 0; width: 100% !important; max-width: 100%; }
+    }
+    .st-key-navbar [data-testid="stVerticalBlock"] { gap: .45rem; }
+    .st-key-navbar [class*="st-key-nav_"] button { justify-content: flex-start; text-align: left;
+        border: 0; box-shadow: none; padding: .6rem .9rem; border-radius: 12px; font-weight: 700; background: transparent; }
+    .st-key-navbar [class*="st-key-nav_"] button p { font-size: 1.0rem; }
+    .st-key-navbar [class*="st-key-nav_"] button span[data-testid="stIconMaterial"] { font-size: 1.2rem; }
+    .st-key-navbar [class*="st-key-nav_"] button[kind="secondary"]:hover { background: rgba(35,79,181,.09); }
+    .st-key-navbar [class*="st-key-nav_"] button[kind="primary"] {
         background: linear-gradient(90deg, #234FB5, #2F6AE0); color: #fff; box-shadow: 0 6px 14px rgba(35,79,181,.28); }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"] p { color: #fff; }
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button > div,
-    section[data-testid="stSidebar"] [class*="st-key-nav_"] button [data-testid="stMarkdownContainer"] {
+    .st-key-navbar [class*="st-key-nav_"] button[kind="primary"] p { color: #fff; }
+    .st-key-navbar [class*="st-key-nav_"] button > div,
+    .st-key-navbar [class*="st-key-nav_"] button [data-testid="stMarkdownContainer"] {
         justify-content: flex-start !important; text-align: left !important; width: 100%; display: flex; }
     .stApp button[kind="primary"] { background-color: #234FB5; border-color: #234FB5; color: #fff; }
     .stApp button[kind="primary"]:hover { background-color: #1B3F94; border-color: #1B3F94; color: #fff; }
@@ -166,8 +182,7 @@ st.markdown(
 
 st.markdown(
     "<div style='text-align:center; margin: .2rem 0 1.6rem 0;'>"
-    "<div style='font-size:2.6rem; font-weight:800; letter-spacing:-.02em; line-height:1.25;'>🧳 혜초 기획안 자동생성</div>"
-    "<div style='font-size:1.05rem; opacity:.65; margin-top:.35rem;'>사업부 자료 → AI 카피 생성 → 기획안 PPTX</div>"
+    "<div style='font-size:2.2rem; font-weight:700; letter-spacing:0; line-height:1.3; font-family:Pretendard,\"Noto Sans KR\",\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;'>🧳 혜초 기획안 자동생성</div>"
     "</div>",
     unsafe_allow_html=True,
 )
