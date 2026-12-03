@@ -3,7 +3,7 @@
 카피를 쓴 AI와 다른 AI가 교차 검수한다(app.py가 생성의 반대편 AI를 고른다):
 왜곡/날조, 문장 단위 저작권(표절), 사실확인, 비문/맞춤법.
 """
-import os, json
+import os, json, re
 
 REVIEW_MODEL = "gemini-3.5-flash"
 
@@ -21,6 +21,10 @@ _EXEMPT_FIELDS_NOTE = (
     "소개)에 이런 문구가 없는 것은 정상이므로, experience_points 필드는 왜곡/날조와 "
     "사실확인 검수 대상에서 제외하세요. (sections 배열을 쓰는 새 구성에서는 \"type\":\"service_cards\"인 "
     "섹션이 이에 해당합니다.)\n"
+    "또한 코스 항목의 stats 필드(거리·소요시간·최고 고도·상행/하행)는 사업부 워드에 삽입된 "
+    "고도표 이미지에서 읽은 값입니다. [원본 자료]는 텍스트만 담고 있어 이 수치가 없는 것이 "
+    "정상이므로, stats의 수치를 '원본에 없다'는 이유로 왜곡/날조나 사실확인으로 지적하지 마세요. "
+    "(표기는 '상행/하행: 29m/318m'처럼 부호 없이 쓰는 것이 혜초 규칙입니다.)\n"
     "또한 composition_note 필드와 각 섹션의 why 필드는 기획자에게 구성 이유를 설명하는 내부 "
     "메모이며 고객 화면에 나오지 않으므로, 검수 대상에서 제외하세요."
 )
@@ -36,7 +40,7 @@ _RESPONSE_SCHEMA = {
                     "field": {"type": "string"},
                     "category": {
                         "type": "string",
-                        "enum": ["왜곡/날조", "저작권/표절", "사실확인", "비문/맞춤법", "구성/배치"],
+                        "enum": ["왜곡/날조", "저작권/표절", "사실확인", "비문/맞춤법", "구성/배치", "누락"],
                     },
                     "quote": {"type": "string"},
                     "explanation": {"type": "string"},
@@ -52,7 +56,7 @@ _RESPONSE_SCHEMA = {
 
 _SYSTEM_INSTRUCTION = (
     "당신은 여행 상품 기획안 카피를 검수하는 팩트체커 겸 교정자입니다. "
-    "[원본 자료]와 [AI가 생성한 카피(JSON)]를 비교해서 다음 다섯 가지 문제만 찾아주세요.\n"
+    "[원본 자료]와 [AI가 생성한 카피(JSON)]를 비교해서 다음 여섯 가지 문제만 찾아주세요.\n"
     "1. 왜곡/날조: 여행지·코스·일정 등 이 상품 고유의 사실에 대해, 원본에 없는 내용을 "
     "지어내거나 원본 내용을 과장/왜곡한 부분(지역 설명, 코스 정보, 역사·지리적 사실 등)\n"
     "2. 저작권/표절: 원본 자료나 잘 알려진 외부 자료의 문장을 문장 구조·어순까지 거의 "
@@ -64,6 +68,10 @@ _SYSTEM_INSTRUCTION = (
     "5. 구성/배치: 섹션 제목과 항목의 성격이 어긋난 곳(예: '쉼·숙박' 섹션에 짐 운반 같은 서비스 항목이 "
     "들어간 경우), 같은 서비스·혜택이 3곳 이상에서 반복되거나 Q&A가 다른 블록의 내용을 그대로 되묻는 "
     "중복. 사실 오류가 아니므로 severity는 '낮음' 또는 '중간'으로 하세요.\n"
+    "6. 누락: [원본 자료]에 있는 코스·방문지·하이라이트 항목이 결과에서 통째로 빠진 경우. "
+    "[검수 보조 정보]에 원본과 결과의 코스 개수가 있으면 그 숫자를 우선 확인하고, 결과가 적으면 "
+    "빠진 코스 이름을 quote에 적어 누락(높음)으로 지적하세요. 요약하면서 일부러 줄인 문장은 누락이 아닙니다.\n"
+    "문제가 아니라고 판단되는 항목은 issues에 넣지 마세요('문제 아님', '일치함'이라고 적을 항목은 목록에 쓰지 않습니다).\n"
     "특히 다음 두 가지는 꼼꼼히 확인하세요(2026-10-27 추가 — '호수 3곳 + 암봉 3곳'을 "
     "'여섯 개의 호수'라고 쓰고도 검수를 통과한 사례가 있었음): (a) '여섯 개의 호수', "
     "'세 곳' 같은 개수·수량 표현이 원본 자료의 항목을 실제로 센 값과 일치하는지, 서로 "
@@ -153,7 +161,7 @@ def _review_with_claude(content_json, source_material_text, dry_run=False):
     system = (
         _SYSTEM_INSTRUCTION
         + "\n\n응답은 설명 없이 JSON 객체 하나만 출력하세요. 형식: "
-        + '{"issues":[{"field":str,"category":"왜곡/날조|저작권/표절|사실확인|비문/맞춤법|구성/배치",'
+        + '{"issues":[{"field":str,"category":"왜곡/날조|저작권/표절|사실확인|비문/맞춤법|구성/배치|누락",'
         + '"quote":str,"explanation":str,"severity":"높음|중간|낮음"}],"summary":str}'
     )
     user_content = (
@@ -178,8 +186,51 @@ def _review_with_claude(content_json, source_material_text, dry_run=False):
     return result
 
 
+_COURSE_LINE_RE = re.compile(r"\(\s*약?\s*[\d.]+\s*km\b")
+
+
+def count_source_courses(source_text):
+    """원본 텍스트에서 '코스명 (약 4km / 약 2시간 / …)' 형태로 적힌 코스 수를 센다(없으면 0)."""
+    lines = {ln.strip() for ln in str(source_text or "").splitlines() if _COURSE_LINE_RE.search(ln)}
+    return len(lines)
+
+
+def _count_generated_courses(content_json):
+    try:
+        from builder import count_course_items
+        return count_course_items(content_json)
+    except Exception:
+        return 0
+
+
+_NOISE_PHRASES = ("문제 아님", "문제가 아", "문제는 아", "심각한 문제는 아", "제외 가능", "제외해도", "일치하므로 문제",
+                  "문제 없", "문제없")
+
+
+def _drop_noise(issues):
+    """검수 AI가 스스로 '문제 아님'이라고 적은 항목은 목록에서 뺀다."""
+    keep = []
+    for it in issues or []:
+        text = f"{it.get('explanation', '')} {it.get('quote', '')}"
+        if it.get("severity") != "높음" and any(p in text for p in _NOISE_PHRASES):
+            continue
+        keep.append(it)
+    return keep
+
+
 def review_content(content_json, source_material_text, dry_run=False, provider="gemini"):
-    """provider: 검수를 맡을 AI("gemini" 또는 "claude"). 반환 형식은 같다."""
-    if str(provider).lower() == "claude":
-        return _review_with_claude(content_json, source_material_text, dry_run=dry_run)
-    return _review_with_gemini(content_json, source_material_text, dry_run=dry_run)
+    """provider: 검수를 맡을 AI("gemini" 또는 "claude"). 반환 형식은 같다.
+    반환값에는 검수한 AI 이름(_reviewer)이 들어간다(검수 슬라이드 제목에 쓰임)."""
+    src_n = count_source_courses(source_material_text)
+    note = ""
+    if src_n:
+        note = (f"\n\n[검수 보조 정보 — 자동 집계]\n원본에서 '코스명 (약 N km / …)' 형태의 코스 {src_n}개를 찾았고, "
+                f"생성 결과의 코스 항목은 {_count_generated_courses(content_json)}개입니다.")
+    text = (source_material_text or "") + note
+    is_claude = str(provider).lower() == "claude"
+    result = (_review_with_claude if is_claude else _review_with_gemini)(content_json, text, dry_run=dry_run)
+    if isinstance(result, dict):
+        result["_reviewer"] = "Claude" if is_claude else "Gemini"
+        if isinstance(result.get("issues"), list):
+            result["issues"] = _drop_noise(result["issues"])
+    return result
