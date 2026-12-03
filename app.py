@@ -8,7 +8,7 @@ from parser import (parse_docx, detect_format_and_draft_copy, parse_pptx, encode
                     extract_docx_images)
 from prompt_builder import build_system_prompt, build_mobile_system_prompt
 from generator import generate_content
-from reviewer import review_content
+from reviewer import review_content, count_source_courses
 from assembler import assemble
 import builder as dynamic_builder
 import assembly_presets as ap
@@ -712,11 +712,22 @@ with st.container(key="step_make"):
                 tag = f" — {version_label}" if version_label else ""
 
                 assembly_notes = []
+                if not is_mobile:
+                    # 코스 스펙 표기를 혜초 규칙("상행/하행: 29m/318m")으로 통일 — 검수·조립보다 먼저
+                    version_content = dynamic_builder.normalize_content(version_content)
                 if assembly and not is_mobile:
                     # 조립한 순서·블록대로 AI 결과를 맞춘다(AI가 임의로 더하거나 바꾼 부분 정리)
                     version_content, assembly_notes = dynamic_builder.apply_assembly(version_content, assembly)
 
                 _show_composition(version_content, tag, assembly_notes)
+
+                if not is_mobile:
+                    # 원본에 적힌 코스 수보다 결과의 코스가 적으면 바로 알려준다(코스가 통째로 빠지는 사고 방지)
+                    _src_n = count_source_courses(source_material_text)
+                    _out_n = dynamic_builder.count_course_items(version_content)
+                    if _src_n and _out_n < _src_n:
+                        st.warning(f"⚠️ 원본에서 코스 {_src_n}개를 찾았는데 기획안에는 {_out_n}개만 들어갔어요{tag}. "
+                                   f"빠진 코스가 없는지 확인해 주세요.")
 
                 if is_mobile:
                     # 모바일 모드는 사업부 문서(source_material_text)가 없어 Gemini
@@ -752,7 +763,7 @@ with st.container(key="step_make"):
                                         f"{issue.get('explanation')}"
                                     )
                         else:
-                            st.info(f"✅ {review_ai} 검수 통과{tag} — 왜곡/날조·저작권/표절·사실확인·비문/맞춤법·구성/배치 "
+                            st.info(f"✅ {review_ai} 검수 통과{tag} — 왜곡/날조·저작권/표절·사실확인·비문/맞춤법·구성/배치·누락 "
                                     f"이슈가 발견되지 않았습니다.")
 
                 try:
