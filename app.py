@@ -80,9 +80,7 @@ def build_docx_embedded_image_blocks(docx_files):
             blocks.extend(encode_image_blocks(io.BytesIO(img["blob"])))
     return blocks, total
 
-st.set_page_config(page_title="혜초 기획안 자동생성", page_icon="🧳", initial_sidebar_state="expanded")
-st.sidebar.markdown("### 🧳 혜초 기획안 자동생성")
-st.sidebar.caption("사업부 자료 → AI 카피 생성 → 기획안 PPTX")
+st.set_page_config(page_title="혜초 기획안 자동생성", page_icon="🧳", layout="wide", initial_sidebar_state="expanded")
 
 with open(TEMPLATE_MAP_PATH, encoding="utf-8") as f:
     # NFC로 정규화 — template_map.json이 macOS 등에서 자모 분리형(NFD)으로 저장돼
@@ -109,9 +107,9 @@ is_mobile = mode == "모바일 최적화 기획안"
 _ss = st.session_state
 _ICONS = {"upload": ":material/upload_file:", "settings": ":material/tune:",
           "compose": ":material/dashboard_customize:", "make": ":material/auto_awesome:"}
-_STEPS = ([("upload", "① 자료 올리기"), ("settings", "② 기본 설정"), ("compose", "③ 기획안 구성"), ("make", "④ 기획안 만들기")]
+_STEPS = ([("upload", "자료 올리기"), ("settings", "기본 설정"), ("compose", "기획안 구성"), ("make", "기획안 만들기")]
           if not is_mobile else
-          [("upload", "① 자료 올리기"), ("settings", "② 기본 설정"), ("make", "③ 기획안 만들기")])
+          [("upload", "자료 올리기"), ("settings", "기본 설정"), ("make", "기획안 만들기")])
 _TITLE = dict(_STEPS)
 _step_keys = [k for k, _ in _STEPS]
 if _ss.get("step") not in _step_keys:
@@ -146,8 +144,12 @@ st.markdown(
     "<style>"
     + "".join(f".st-key-step_{k}{{display:none !important;}}" for k in _step_keys if k != _ss.step)
     + """
+    [data-testid="stMainBlockContainer"] { max-width: 980px; margin-left: 0; margin-right: auto;
+        padding-left: 2.6rem; padding-right: 2.6rem; }
     section[data-testid="stSidebar"] [class*="st-key-nav_"] button { justify-content: flex-start; text-align: left;
-        border: 0; box-shadow: none; padding: .62rem .9rem; border-radius: 14px; font-weight: 600; background: transparent; }
+        border: 0; box-shadow: none; padding: .8rem 1rem; border-radius: 14px; font-weight: 700; background: transparent; }
+    section[data-testid="stSidebar"] [class*="st-key-nav_"] button p { font-size: 1.18rem; }
+    section[data-testid="stSidebar"] [class*="st-key-nav_"] button span[data-testid="stIconMaterial"] { font-size: 1.5rem; }
     section[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="secondary"]:hover { background: rgba(35,79,181,.09); }
     section[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"] {
         background: linear-gradient(90deg, #234FB5, #2F6AE0); color: #fff; box-shadow: 0 6px 14px rgba(35,79,181,.28); }
@@ -159,6 +161,14 @@ st.markdown(
     .stApp button[kind="primary"]:hover { background-color: #1B3F94; border-color: #1B3F94; color: #fff; }
     .stApp button[kind="primary"]:disabled { background-color: rgba(35,79,181,.35); border-color: transparent; color: #fff; }
     </style>""",
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    "<div style='text-align:center; margin: .2rem 0 1.6rem 0;'>"
+    "<div style='font-size:2.6rem; font-weight:800; letter-spacing:-.02em; line-height:1.25;'>🧳 혜초 기획안 자동생성</div>"
+    "<div style='font-size:1.05rem; opacity:.65; margin-top:.35rem;'>사업부 자료 → AI 카피 생성 → 기획안 PPTX</div>"
+    "</div>",
     unsafe_allow_html=True,
 )
 
@@ -540,7 +550,7 @@ with st.container(key="step_make"):
     with st.container(border=True):
         st.markdown("**생성 전 확인**")
         _n_files = len(uploaded_files) if uploaded_files else 0
-        st.markdown("- 사업부 자료: " + (f"**{_n_files}개 올라옴**" if _n_files else "아직 없어요 → 왼쪽 메뉴 ① 에서 올려주세요"))
+        st.markdown("- 사업부 자료: " + (f"**{_n_files}개 올라옴**" if _n_files else "아직 없어요 → 왼쪽 메뉴 '자료 올리기'에서 올려주세요"))
         st.markdown(f"- 카피 생성 AI: **{gen_ai}** (검수: {review_ai})")
         if not is_mobile:
             st.markdown(f"- 기획자 스타일 / 카테고리: **{writer_style}** / **{category}**")
@@ -548,9 +558,9 @@ with st.container(key="step_make"):
         else:
             st.markdown(f"- 카테고리: **{category}**")
     _go = st.button("생성하기", type="primary", disabled=not uploaded_files,
-                    help=None if uploaded_files else "먼저 ① 자료 올리기에서 사업부 자료를 올려주세요.")
+                    help=None if uploaded_files else "먼저 왼쪽 메뉴 '자료 올리기'에서 사업부 자료를 올려주세요.")
     if not uploaded_files:
-        st.caption("왼쪽 메뉴 ① 에서 사업부 자료를 올리면 '생성하기' 버튼이 켜져요.")
+        st.caption("왼쪽 메뉴 '자료 올리기'에서 사업부 자료를 올리면 '생성하기' 버튼이 켜져요.")
     if uploaded_files and _go:
         # 확장자별로 분류: docx/pptx는 텍스트 파싱해서 sections에 병합, 이미지는 별도로 모아서
         # 나중에 API 멀티모달 메시지에 그대로 첨부한다.
