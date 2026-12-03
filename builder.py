@@ -1223,7 +1223,7 @@ def build_review_notes_slide(flow, review):
 
     slide = flow.new_slide()
     y = flow.y
-    add_section_bar(slide, y, "Gemini 교차검수 결과 (내부 참고용)")
+    add_section_bar(slide, y, f"{(review or {}).get('_reviewer') or 'AI'} 교차검수 결과 (내부 참고용)")
     y += Inches(0.55)
     slides = [slide]
 
@@ -1946,6 +1946,14 @@ def build_pc_destinations(flow, destinations, section_title=None, icon="route", 
     drew_heading = False
     circle = Inches(0.36)
 
+    def _est_block_h(d, off_):
+        """코스 한 개(제목+스펙+사진+본문)가 차지하는 높이 추정 — 지역 묶음이 한 페이지에 들어가는지 볼 때 쓴다."""
+        tw_ = PC_CW - off_
+        t_h = max(circle, text_h(d.get("title", ""), 13, tw_, bold=True, ls=1.0, para_gap_pt=0))
+        st_ = (d.get("stats") or "").strip()
+        st_h = (pc_chip_h(st_, 10, PC_CW - off_) + Inches(0.1)) if st_ else Emu(0)
+        return t_h + Inches(0.1) + st_h + PC_IMG_H + Inches(0.1) + pc_body_h(d.get("description", ""), tw_) + Inches(0.26)
+
     for idx, dest in enumerate(destinations):
         title = dest.get("title", "")
         group = dest.get("region_tag") or None
@@ -1966,6 +1974,20 @@ def build_pc_destinations(flow, destinations, section_title=None, icon="route", 
         block_h = title_h + Inches(0.1) + (stats_h + Inches(0.1) if stats else 0) + PC_IMG_H + Inches(0.1) + desc_h
         need = group_h + block_h + (PC_H1_H + Inches(0.18) if not drew_heading else 0)
 
+        # 새 지역 묶음이 시작될 때, 묶음 전체가 지금 페이지엔 안 들어가지만 새 페이지 한 장엔 들어가면
+        # 새 페이지에서 시작해 한 지역이 두 장에 갈라지지 않게 한다(사람 편집본의 지역 단위 배치).
+        if new_group and drew_heading and flow.slide is not None:
+            members = []
+            for d2 in destinations[idx:]:
+                if (d2.get("region_tag") or None) != bar_group:
+                    break
+                members.append(d2)
+            grp_total = group_h + sum((_est_block_h(d2, off) for d2 in members), Emu(0))
+            room = flow.bottom_limit - (flow.y + Inches(0.26))
+            page_cap = flow.bottom_limit - flow.top
+            at_top_now = abs(flow.y - flow.top) < Inches(0.01)
+            if grp_total > room and grp_total <= page_cap and not at_top_now:
+                flow.new_slide()
         y = flow.ensure(need, gap_before=Inches(0.26))
         slide = flow.slide
         if not drew_heading:
@@ -2273,7 +2295,7 @@ def build_pc_review_notes(flow, review):
     issues = review.get("issues") or []
     slide = flow.new_slide()
     y = flow.y
-    pc_h1(flow, y, "Gemini 교차검수 결과 (내부 참고용)", icon="shield-check")
+    pc_h1(flow, y, f"{(review or {}).get('_reviewer') or 'AI'} 교차검수 결과 (내부 참고용)", icon="shield-check")
     y += PC_H1_H + Inches(0.2)
     slides = [slide]
     if not issues:
@@ -2905,6 +2927,52 @@ def block_is_empty(sec):
     return True
 
 
+# ---- 2026-12 사람 편집본과 비교해서 찾은 문제 보정 ------------------------------------------
+# (1) AI가 코스를 권역별 course 블록 여러 개로 나눠 만들면 apply_assembly가 첫 블록만 쓰고 나머지를
+#     버려 코스가 통째로 사라졌다(마테호른+돌로미티: 코스 8개 중 2개만 남음).
+# (2) 고도표 이미지에는 "도보 누적 상승·하강 +29 / -318 m"로 적혀 있지만, 혜초 표기는
+#     "상행/하행: 29m/318m"(부호·'누적' 없음)이다.
+_ELEV_RE = re.compile(
+    r"(?:도보\s*)?(?:누적\s*)?(?:상승|상행)\s*[/·∙・]\s*(?:하강|하행)\s*[:：]?\s*"
+    r"([+\-−–]?\s*[\d,\.]+)\s*(?:m|M|미터)?\s*[/·]\s*([+\-−–]?\s*[\d,\.]+)\s*(?:m|M|미터)?")
+
+
+def normalize_stats_text(text):
+    """코스 스펙 한 줄의 상승/하강 표기를 혜초 표기("상행/하행: 29m/318m")로 통일한다."""
+    if not isinstance(text, str):
+        return text
+
+    def _fmt(m):
+        a, b = (re.sub(r"[+\-−–\s]", "", g) for g in (m.group(1), m.group(2)))
+        return f"상행/하행: {a}m/{b}m"
+    return _ELEV_RE.sub(_fmt, text)
+
+
+def normalize_content(obj):
+    """content_json 안의 모든 "stats" 문자열에 normalize_stats_text를 적용한 사본을 돌려준다."""
+    if isinstance(obj, list):
+        return [normalize_content(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: (normalize_stats_text(v) if k == "stats" and isinstance(v, str) else normalize_content(v))
+                for k, v in obj.items()}
+    return obj
+
+
+def count_course_items(content_json):
+    """생성 결과의 코스 항목 수(sections의 course 블록 + 예전 스키마의 destinations/tour_spots)."""
+    if not isinstance(content_json, dict):
+        return 0
+    n = 0
+    for sec in content_json.get("sections") or []:
+        if isinstance(sec, dict) and normalize_block_type(sec.get("type")) == "course":
+            n += len(sec.get("items") or sec.get("destinations") or [])
+    for key in ("destinations", "tour_spots"):
+        v = content_json.get(key)
+        if isinstance(v, list):
+            n += len(v)
+    return n
+
+
 def apply_assembly(content_json, assembly):
     """기획자가 조립한 구성(assembly)대로 AI가 만든 sections를 맞춘다.
     - 조립 순서·블록 종류를 그대로 따르고, AI가 임의로 더한 블록은 버린다.
@@ -2924,6 +2992,7 @@ def apply_assembly(content_json, assembly):
             continue
         used.add(idx)
         sec = dict(pool[idx])
+        sec["_orig_title"] = _s(pool[idx].get("title"))
         sec["type"] = kind
         if planner_title:
             if kind == "closing":
@@ -2936,6 +3005,30 @@ def apply_assembly(content_json, assembly):
                          f"비워져서 건너뛰었어요.")
             continue
         out.append(sec)
+    # AI가 코스를 권역별로 나눠 course 블록을 여러 개 만든 경우, 버리지 말고 마지막 course 블록에 합친다.
+    # 합치기 전에 각 코스의 region_tag가 비어 있으면 그 블록의 원래 제목(권역 소제목)으로 채워 권역 구분을 살린다.
+    leftovers = [x for i, x in enumerate(pool)
+                 if i not in used and normalize_block_type(x.get("type")) == "course"]
+    tgt = next((s for s in reversed(out) if s.get("type") == "course"), None)
+    if leftovers and tgt is not None:
+        merged = [dict(it) if isinstance(it, dict) else {"title": _s(it)}
+                  for it in (tgt.get("items") or tgt.get("destinations") or [])]
+        for it in merged:
+            if not _s(it.get("region_tag")) and _s(tgt.get("_orig_title")):
+                it["region_tag"] = _s(tgt.get("_orig_title"))
+        added = 0
+        for x in leftovers:
+            for it in (x.get("items") or x.get("destinations") or []):
+                it = dict(it) if isinstance(it, dict) else {"title": _s(it)}
+                if not _s(it.get("region_tag")) and _s(x.get("title")):
+                    it["region_tag"] = _s(x.get("title"))
+                merged.append(it)
+                added += 1
+        tgt["items"] = merged
+        tgt.pop("destinations", None)
+        notes.append(f"AI가 코스를 {len(leftovers) + 1}개 블록으로 나눠 만들어서 하나로 합쳤어요(코스 {len(merged)}개).")
+    for sec in out:
+        sec.pop("_orig_title", None)
     new = dict(content_json)
     new["sections"] = out
     return new, notes
@@ -2989,7 +3082,7 @@ def build_legacy(content_json, out_path, review=None):
     """content_json(정현지 스키마) -> 새 PPTX 파일 생성.
     review(reviewer.review_content()의 반환값)를 넘기면 마지막에 검수 결과 페이지를
     덧붙인다 — 넘기지 않으면(기본값 None) 예전과 동일하게 검수 페이지 없이 생성된다."""
-    content_json = strip_ai_markup(content_json)
+    content_json = normalize_content(strip_ai_markup(content_json))
     prs = Presentation()
     prs.slide_width = SLIDE_W
     prs.slide_height = SLIDE_H
