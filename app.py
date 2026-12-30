@@ -82,6 +82,41 @@ def build_docx_embedded_image_blocks(docx_files):
 
 st.set_page_config(page_title="혜초 기획안 자동생성", page_icon="🧳", layout="wide", initial_sidebar_state="collapsed")
 
+
+# ---- 비밀번호 잠금 ------------------------------------------------------------------------------
+# Streamlit Secrets에 APP_PASSWORD를 넣으면 비밀번호를 맞게 입력한 사람만 앱을 쓸 수 있다.
+# (저장소가 공개라 비밀번호를 코드에 적으면 누구나 볼 수 있으므로 반드시 Secrets에만 둔다.)
+# Secrets에 APP_PASSWORD가 없으면 잠그지 않는다(로컬 테스트용).
+def _password_gate():
+    import hmac, time
+    try:
+        expected = str(st.secrets.get("APP_PASSWORD", "") or "")
+    except Exception:
+        expected = ""
+    if not expected or st.session_state.get("_authed"):
+        return
+    _l, _c, _r = st.columns([1, 1.2, 1])
+    with _c:
+        st.markdown(
+            "<div style='text-align:center; margin: 18vh 0 1.2rem 0; font-size:2.2rem; font-weight:700; "
+            "font-family:Pretendard,\"Noto Sans KR\",\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;'>"
+            "🧳 혜초 기획안 자동생성</div>",
+            unsafe_allow_html=True,
+        )
+        with st.form("pw_form"):
+            pw = st.text_input("비밀번호", type="password", placeholder="비밀번호를 입력하세요")
+            ok = st.form_submit_button("들어가기", type="primary", use_container_width=True)
+        if ok:
+            if hmac.compare_digest(pw.encode("utf-8"), expected.encode("utf-8")):
+                st.session_state["_authed"] = True
+                st.rerun()
+            time.sleep(1)  # 무차별 대입을 조금 늦춘다
+            st.error("비밀번호가 맞지 않아요.")
+    st.stop()
+
+
+_password_gate()
+
 with open(TEMPLATE_MAP_PATH, encoding="utf-8") as f:
     # NFC로 정규화 — template_map.json이 macOS 등에서 자모 분리형(NFD)으로 저장돼
     # 있으면, 화면엔 "최정인"으로 똑같이 보여도 prompt_builder.py에 NFC로 적힌
